@@ -5,7 +5,6 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-
       - name: Décompresser et localiser le projet
         run: |
           mkdir -p src-araignee
@@ -13,21 +12,13 @@ jobs:
           S=$(find src-araignee -name settings.gradle.kts | head -n1)
           test -n "$S" || { echo "Error: settings.gradle.kts introuvable"; exit 1; }
           echo "PROJ=$(dirname "$S")" >> "$GITHUB_ENV"
-
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-
-      - uses: android-actions/setup-android@v3
-
-      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
-
       - uses: gradle/actions/setup-gradle@v3
         with: { gradle-version: 8.7 }
-
       - name: Compiler l'APK debug
         run: gradle assembleDebug --stacktrace --no-daemon
         working-directory: ${{ env.PROJ }}
-
       - uses: actions/upload-artifact@v4
         with:
           name: agent-araignee-apk
