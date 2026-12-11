@@ -1,81 +1,54 @@
-name: Build SPIDER AI Android APK
+name: Build debug APK
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
   workflow_dispatch:
-
-permissions:
-  contents: read
+  push:
+    branches:
+      - main
 
 jobs:
   build:
-    name: Build debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      # GitHub-hosted Ubuntu runners already have Android SDK installed.
-      # Avoid setup-android action's SDK manager bootstrap, which failed in this run.
-      - name: Configure Android SDK
-        shell: bash
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Locate Android Gradle project
+        id: project
         run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-            echo "SDKMANAGER=$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" >> "$GITHUB_ENV"
-          else
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1)"
-            if [ -z "$SDKMANAGER" ]; then
-              echo "sdkmanager introuvable dans $SDK_ROOT/cmdline-tools" >&2
-              exit 1
-            fi
-            echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-            echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          PROJECT_DIR=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -not -path "*/.gradle/*" | head -n 1 | xargs -r dirname)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERREUR: Aucun projet Gradle Android trouvé."
+            echo "Le dépôt doit contenir settings.gradle ou settings.gradle.kts."
+            exit 1
           fi
-          echo "SDK root: $SDK_ROOT"
 
-      - name: Install Android platform and build tools
-        shell: bash
-        run: |
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" --install \
-            'platform-tools' \
-            'platforms;android-35' \
-            'build-tools;35.0.0'
-
-      - name: Set up Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Verify build environment
-        run: |
-          java -version
-          gradle --version
-          "$SDKMANAGER" --list | grep -E 'platforms;android-35|build-tools;35.0.0' || true
+          echo "Projet trouvé dans : $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Build debug APK
-        run: gradle --no-daemon --stacktrace assembleDebug
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug
+          else
+            gradle assembleDebug
+          fi
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: spider-ai-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          name: SPIDER-AI-debug
+          path: "**/build/outputs/apk/debug/*.apk"
