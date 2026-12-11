@@ -1,106 +1,106 @@
-name: Build SPIDER AI Android APK
+name: SPIDER AI APK Builder
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, master]
-  pull_request:
-    branches: [main, master]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
-      # Checkout repository
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      # Java 17
-      - name: Setup JDK 17
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # Android SDK
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      # Accept SDK licenses
-      - name: Accept Android SDK licenses
+      - name: Configure Android SDK
         shell: bash
         run: |
-          yes | sdkmanager --licenses || true
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 
-      # Install Android SDK packages
-      - name: Install Android SDK packages
+          if [ ! -d "$SDK" ]; then
+            echo "SDK directory not found: $SDK"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER=$(find "$SDK/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+          "$SDKMANAGER" --version
+
+      - name: Accept Android licenses
         shell: bash
         run: |
-          sdkmanager \
+          yes | "$SDKMANAGER" --licenses || true
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          "$SDKMANAGER" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      # Locate project
-      - name: Locate Android project
+      - name: Find Android project
         id: project
         shell: bash
         run: |
-          PROJECT_DIR=""
-
-          SETTINGS=$(find . -type f \
-            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+          FILE=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
             -not -path "*/.gradle/*" | head -n 1)
 
-          if [ -n "$SETTINGS" ]; then
-            PROJECT_DIR=$(dirname "$SETTINGS")
-          fi
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android Gradle project not found."
+          if [ -z "$FILE" ]; then
+            echo "No Gradle Android project found"
             exit 1
           fi
 
-          echo "Android project found: $PROJECT_DIR"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          DIR=$(dirname "$FILE")
+          echo "Project directory: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
-      # Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # Environment verification
-      - name: Verify environment
-        run: |
-          java -version
-          gradle --version
-          sdkmanager --list_installed
-
-      # Build APK
-      - name: Build debug APK
+      - name: Build APK
         working-directory: ${{ steps.project.outputs.dir }}
         shell: bash
         run: |
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew --no-daemon --stacktrace assembleDebug
+            ./gradlew --no-daemon assembleDebug
           else
-            gradle --no-daemon --stacktrace assembleDebug
+            gradle --no-daemon assembleDebug
           fi
 
-      # Upload APK
-      - name: Upload debug APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SPIDER-AI-debug-APK
-          path: |
-            **/build/outputs/apk/debug/*.apk
+          name: SPIDER-AI-APK
+          path: '**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
           retention-days: 14
