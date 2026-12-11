@@ -1,54 +1,106 @@
-name: Build debug APK
+name: Build SPIDER AI Android APK
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
+      # Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Java 17
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
+      # Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Locate Android Gradle project
-        id: project
+      # Accept SDK licenses
+      - name: Accept Android SDK licenses
+        shell: bash
         run: |
-          PROJECT_DIR=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -not -path "*/.gradle/*" | head -n 1 | xargs -r dirname)
+          yes | sdkmanager --licenses || true
+
+      # Install Android SDK packages
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      # Locate project
+      - name: Locate Android project
+        id: project
+        shell: bash
+        run: |
+          PROJECT_DIR=""
+
+          SETTINGS=$(find . -type f \
+            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            -not -path "*/.gradle/*" | head -n 1)
+
+          if [ -n "$SETTINGS" ]; then
+            PROJECT_DIR=$(dirname "$SETTINGS")
+          fi
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERREUR: Aucun projet Gradle Android trouvé."
-            echo "Le dépôt doit contenir settings.gradle ou settings.gradle.kts."
+            echo "ERROR: Android Gradle project not found."
             exit 1
           fi
 
-          echo "Projet trouvé dans : $PROJECT_DIR"
+          echo "Android project found: $PROJECT_DIR"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
+      # Gradle
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      # Environment verification
+      - name: Verify environment
+        run: |
+          java -version
+          gradle --version
+          sdkmanager --list_installed
+
+      # Build APK
       - name: Build debug APK
         working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew --no-daemon --stacktrace assembleDebug
           else
-            gradle assembleDebug
+            gradle --no-daemon --stacktrace assembleDebug
           fi
 
-      - name: Upload APK
+      # Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: SPIDER-AI-debug
-          path: "**/build/outputs/apk/debug/*.apk"
+          name: SPIDER-AI-debug-APK
+          path: |
+            **/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
